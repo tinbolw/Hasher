@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
@@ -14,8 +17,11 @@ class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
   String? _selected;
   _PickKind? _selectedKind;
   bool _isHovered = false;
+  bool _isDragging = false;
+  bool _isDialogOpen = false;
 
   Future<void> _promptAndPick() async {
+    setState(() => _isDialogOpen = true);
     final kind = await showDialog<_PickKind>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -38,7 +44,10 @@ class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
       ),
     );
 
-    if (!mounted || kind == null) return;
+    if (!mounted) return;
+    setState(() => _isDialogOpen = false);
+
+    if (kind == null) return;
 
     final String? selection = switch (kind) {
       .file => (await FilePicker.pickFile())?.name,
@@ -56,6 +65,25 @@ class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
     });
   }
 
+  void _onDragDone(DropDoneDetails details) {
+    if (details.files.isEmpty) return;
+
+    final item = details.files.first;
+    final isDirectory =
+        item is DropItemDirectory ||
+        (item.path.isNotEmpty && FileSystemEntity.isDirectorySync(item.path));
+
+    final (String selection, _PickKind kind) = isDirectory
+        ? (item.path.isNotEmpty ? item.path : item.name, .folder)
+        : (item.name.isNotEmpty ? item.name : item.path, .file);
+
+    setState(() {
+      _selected = selection;
+      _selectedKind = kind;
+      _isDragging = false;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -63,77 +91,87 @@ class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
     final String? selected = _selected;
     const double radius = 12;
 
-    final borderColor = _isHovered || selected != null
-        ? colorScheme.primary
-        : colorScheme.outline;
+    final isActive = _isDragging || _isHovered || selected != null;
+    final borderColor = isActive ? colorScheme.primary : colorScheme.outline;
+    final backgroundColor = _isDragging
+        ? colorScheme.primaryContainer.withValues(alpha: 0.35)
+        : _isHovered
+        ? colorScheme.primaryContainer.withValues(alpha: 0.25)
+        : colorScheme.surfaceContainerLow;
 
-    final iconData = switch (_selectedKind) {
-      .file => Icons.insert_drive_file_outlined,
-      .folder => Icons.folder_outlined,
-      null => Icons.upload_file_outlined,
-    };
+    final iconData = _isDragging
+        ? Icons.file_download_outlined
+        : switch (_selectedKind) {
+            .file => Icons.insert_drive_file_outlined,
+            .folder => Icons.folder_outlined,
+            null => Icons.upload_file_outlined,
+          };
 
-    return SizedBox.expand(
-      child: CustomPaint(
-        foregroundPainter: _DashedBorderPainter(
-          color: borderColor,
-          radius: radius,
-        ),
-        child: Material(
-          color: _isHovered
-              ? colorScheme.primaryContainer.withValues(alpha: 0.25)
-              : colorScheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(radius),
-          clipBehavior: .antiAlias,
-          child: InkWell(
-            onTap: _promptAndPick,
-            onHover: (hovering) => setState(() => _isHovered = hovering),
+    return DropTarget(
+      enable: !_isDialogOpen,
+      onDragEntered: (_) => setState(() => _isDragging = true),
+      onDragExited: (_) => setState(() => _isDragging = false),
+      onDragDone: _onDragDone,
+      child: SizedBox.expand(
+        child: CustomPaint(
+          foregroundPainter: _DashedBorderPainter(
+            color: borderColor,
+            radius: radius,
+          ),
+          child: Material(
+            color: backgroundColor,
             borderRadius: BorderRadius.circular(radius),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisAlignment: .center,
-                children: [
-                  Icon(
-                    iconData,
-                    size: 32,
-                    color: _isHovered || selected != null
-                        ? colorScheme.primary
-                        : colorScheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(height: 12),
-                  if (selected == null) ...[
-                    Text(
-                      'Drop file or folder',
-                      style: theme.textTheme.titleSmall,
-                      textAlign: .center,
+            clipBehavior: .antiAlias,
+            child: InkWell(
+              onTap: _promptAndPick,
+              onHover: (hovering) => setState(() => _isHovered = hovering),
+              borderRadius: BorderRadius.circular(radius),
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisAlignment: .center,
+                  children: [
+                    Icon(
+                      iconData,
+                      size: 32,
+                      color: isActive
+                          ? colorScheme.primary
+                          : colorScheme.onSurfaceVariant,
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'or click to browse',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
+                    const SizedBox(height: 12),
+                    if (selected == null) ...[
+                      Text(
+                        'Drop file or folder',
+                        style: theme.textTheme.titleSmall,
+                        textAlign: .center,
                       ),
-                      textAlign: .center,
-                    ),
-                  ] else ...[
-                    Text(
-                      selected,
-                      style: theme.textTheme.bodyMedium,
-                      textAlign: .center,
-                      maxLines: 2,
-                      overflow: .ellipsis,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Click to change',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
+                      const SizedBox(height: 4),
+                      Text(
+                        'or click to browse',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                        textAlign: .center,
                       ),
-                      textAlign: .center,
-                    ),
+                    ] else ...[
+                      Text(
+                        selected,
+                        style: theme.textTheme.bodyMedium,
+                        textAlign: .center,
+                        maxLines: 2,
+                        overflow: .ellipsis,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Click or drop to change',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                        textAlign: .center,
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),
