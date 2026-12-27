@@ -12,12 +12,17 @@ class MyApp extends StatelessWidget {
     return MaterialApp(
       title: 'Flutter Demo',
       theme: ThemeData(
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
+        colorScheme: .fromSeed(
+          seedColor: Colors.deepPurple,
+          brightness: .light,
+        ),
       ),
+      darkTheme: ThemeData(
+        colorScheme: .fromSeed(seedColor: Colors.deepPurple, brightness: .dark),
+      ),
+      themeMode: .system,
       home: Scaffold(
-      appBar: AppBar(
-        title: const Text('Test'),
-      ),
+        appBar: AppBar(title: const Text('Test')),
         body: const Placeholder(),
       ),
     );
