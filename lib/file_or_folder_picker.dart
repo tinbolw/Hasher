@@ -50,7 +50,10 @@ class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
     if (kind == null) return;
 
     final String? selection = switch (kind) {
-      .file => (await FilePicker.pickFile())?.name,
+      .file => switch (await FilePicker.pickFile()) {
+        final file? => file.path ?? file.name,
+        null => null,
+      },
       .folder => switch (await FilePicker.pickDirectory()) {
         final dir? => dir.scheme == 'file' ? dir.toFilePath() : dir.toString(),
         null => null,
@@ -73,9 +76,8 @@ class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
         item is DropItemDirectory ||
         (item.path.isNotEmpty && FileSystemEntity.isDirectorySync(item.path));
 
-    final (String selection, _PickKind kind) = isDirectory
-        ? (item.path.isNotEmpty ? item.path : item.name, .folder)
-        : (item.name.isNotEmpty ? item.name : item.path, .file);
+    final selection = item.path.isNotEmpty ? item.path : item.name;
+    final _PickKind kind = isDirectory ? .folder : .file;
 
     setState(() {
       _selected = selection;
