@@ -33,6 +33,18 @@ class HomePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(body: Center(child: FileOrFolderPicker()));
+    return const Scaffold(
+      body: Padding(
+        padding: EdgeInsets.all(4.0),
+        child: Row(
+          crossAxisAlignment: .stretch,
+          spacing: 4,
+          children: [
+            Expanded(child: FileOrFolderPicker()),
+            Expanded(child: FileOrFolderPicker()),
+          ],
+        ),
+      ),
+    );
   }
 }
