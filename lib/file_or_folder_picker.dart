@@ -1,13 +1,26 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'hasher.dart';
 
 enum _PickKind { file, folder }
 
 class FileOrFolderPicker extends StatefulWidget {
-  const FileOrFolderPicker({super.key});
+  const FileOrFolderPicker({
+    super.key,
+    required this.hashType,
+    this.isMatch,
+    this.onHashChanged,
+  });
+
+  final HashType hashType;
+  final bool? isMatch;
+  final ValueChanged<String?>? onHashChanged;
 
   @override
   State<FileOrFolderPicker> createState() => _FileOrFolderPickerState();
@@ -16,9 +29,76 @@ class FileOrFolderPicker extends StatefulWidget {
 class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
   String? _selected;
   _PickKind? _selectedKind;
+  String? _hash;
+  String? _hashError;
+  bool _isHashing = false;
+  int _hashRequestId = 0;
+  bool _isCopied = false;
+  Timer? _copiedTimer;
   bool _isHovered = false;
   bool _isDragging = false;
   bool _isDialogOpen = false;
+
+  @override
+  void dispose() {
+    _copiedTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(FileOrFolderPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final selected = _selected;
+    if (oldWidget.hashType != widget.hashType && selected != null) {
+      _computeHash(selected, notifyParentStart: false);
+    }
+  }
+
+  Future<void> _computeHash(
+    String path, {
+    bool notifyParentStart = true,
+  }) async {
+    final requestId = ++_hashRequestId;
+    _copiedTimer?.cancel();
+    setState(() {
+      _isHashing = true;
+      _hash = null;
+      _hashError = null;
+      _isCopied = false;
+    });
+    if (notifyParentStart) {
+      widget.onHashChanged?.call(null);
+    }
+
+    try {
+      final digest = await hashPath(path, widget.hashType);
+      if (!mounted || requestId != _hashRequestId) return;
+      setState(() {
+        _hash = digest;
+        _isHashing = false;
+      });
+      widget.onHashChanged?.call(digest);
+    } catch (error) {
+      if (!mounted || requestId != _hashRequestId) return;
+      setState(() {
+        _hashError = 'Failed to compute hash: $error';
+        _isHashing = false;
+      });
+      widget.onHashChanged?.call(null);
+    }
+  }
+
+  Future<void> _copyHash() async {
+    final hash = _hash;
+    if (hash == null) return;
+    await Clipboard.setData(ClipboardData(text: hash));
+    if (!mounted) return;
+    _copiedTimer?.cancel();
+    setState(() => _isCopied = true);
+    _copiedTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _isCopied = false);
+    });
+  }
 
   Future<void> _promptAndPick() async {
     setState(() => _isDialogOpen = true);
@@ -66,6 +146,7 @@ class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
       _selected = selection;
       _selectedKind = kind;
     });
+    _computeHash(selection);
   }
 
   void _onDragDone(DropDoneDetails details) {
@@ -84,22 +165,43 @@ class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
       _selectedKind = kind;
       _isDragging = false;
     });
+    _computeHash(selection);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final isDark = theme.brightness == .dark;
     final String? selected = _selected;
     const double radius = 12;
 
     final isActive = _isDragging || _isHovered || selected != null;
-    final borderColor = isActive ? colorScheme.primary : colorScheme.outline;
-    final backgroundColor = _isDragging
-        ? colorScheme.primaryContainer.withValues(alpha: 0.35)
-        : _isHovered
-        ? colorScheme.primaryContainer.withValues(alpha: 0.25)
-        : colorScheme.surfaceContainerLow;
+    final matchColor = isDark ? Colors.green.shade400 : Colors.green.shade700;
+    final (accentColor, backgroundColor) = _isDragging
+        ? (
+            colorScheme.primary,
+            colorScheme.primaryContainer.withValues(alpha: 0.35),
+          )
+        : switch (widget.isMatch) {
+            true => (
+              matchColor,
+              Colors.green.withValues(alpha: _isHovered ? 0.18 : 0.12),
+            ),
+            false => (
+              colorScheme.error,
+              colorScheme.errorContainer.withValues(
+                alpha: _isHovered ? 0.45 : 0.3,
+              ),
+            ),
+            null => (
+              isActive ? colorScheme.primary : colorScheme.outline,
+              _isHovered
+                  ? colorScheme.primaryContainer.withValues(alpha: 0.25)
+                  : colorScheme.surfaceContainerLow,
+            ),
+          };
+    final borderColor = accentColor;
 
     final iconData = _isDragging
         ? Icons.file_download_outlined
@@ -136,8 +238,8 @@ class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
                     Icon(
                       iconData,
                       size: 32,
-                      color: isActive
-                          ? colorScheme.primary
+                      color: isActive || widget.isMatch != null
+                          ? accentColor
                           : colorScheme.onSurfaceVariant,
                     ),
                     const SizedBox(height: 12),
@@ -163,7 +265,81 @@ class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
                         maxLines: 2,
                         overflow: .ellipsis,
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 8),
+                      if (_isHashing)
+                        Text(
+                          'Hashing...',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                          textAlign: .center,
+                        )
+                      else if (_hashError != null)
+                        Text(
+                          _hashError!,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colorScheme.error,
+                          ),
+                          textAlign: .center,
+                          maxLines: 2,
+                          overflow: .ellipsis,
+                        )
+                      else if (_hash != null)
+                        Tooltip(
+                          message: _isCopied ? 'Copied!' : 'Copy hash',
+                          child: Material(
+                            color: colorScheme.surfaceContainerHighest,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(6),
+                              side: BorderSide(
+                                color: colorScheme.outlineVariant,
+                              ),
+                            ),
+                            clipBehavior: .antiAlias,
+                            child: InkWell(
+                              onTap: _copyHash,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                child: Row(
+                                  mainAxisSize: .min,
+                                  spacing: 6,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        _hash!,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              fontFamily: 'monospace',
+                                              fontFamilyFallback: const [
+                                                'Consolas',
+                                                'Menlo',
+                                                'DejaVu Sans Mono',
+                                                'Courier New',
+                                              ],
+                                              color: colorScheme.onSurface,
+                                            ),
+                                        textAlign: .center,
+                                      ),
+                                    ),
+                                    Icon(
+                                      _isCopied
+                                          ? Icons.check
+                                          : Icons.copy_outlined,
+                                      size: 14,
+                                      color: _isCopied
+                                          ? matchColor
+                                          : colorScheme.onSurfaceVariant,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: 8),
                       Text(
                         'Click or drop to change',
                         style: theme.textTheme.bodySmall?.copyWith(

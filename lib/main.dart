@@ -60,10 +60,15 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   HashType _hashType = .sha256;
+  String? _leftHash;
+  String? _rightHash;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == .dark;
+    final bool? isMatch = _leftHash != null && _rightHash != null
+        ? _leftHash == _rightHash
+        : null;
 
     return Scaffold(
       appBar: AppBar(
@@ -79,8 +84,12 @@ class _HomePageState extends State<HomePage> {
                 DropdownMenuItem(value: type, child: Text(type.label)),
             ],
             onChanged: (value) {
-              if (value == null) return;
-              setState(() => _hashType = value);
+              if (value == null || value == _hashType) return;
+              setState(() {
+                _hashType = value;
+                _leftHash = null;
+                _rightHash = null;
+              });
             },
           ),
         ),
@@ -94,14 +103,26 @@ class _HomePageState extends State<HomePage> {
           ),
         ],
       ),
-      body: const Padding(
-        padding: EdgeInsets.all(4.0),
+      body: Padding(
+        padding: const EdgeInsets.all(4.0),
         child: Row(
           crossAxisAlignment: .stretch,
           spacing: 4,
           children: [
-            Expanded(child: FileOrFolderPicker()),
-            Expanded(child: FileOrFolderPicker()),
+            Expanded(
+              child: FileOrFolderPicker(
+                hashType: _hashType,
+                isMatch: isMatch,
+                onHashChanged: (hash) => setState(() => _leftHash = hash),
+              ),
+            ),
+            Expanded(
+              child: FileOrFolderPicker(
+                hashType: _hashType,
+                isMatch: isMatch,
+                onHashChanged: (hash) => setState(() => _rightHash = hash),
+              ),
+            ),
           ],
         ),
       ),
