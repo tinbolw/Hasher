@@ -1,13 +1,34 @@
 import 'package:flutter/material.dart';
 
 import 'file_or_folder_picker.dart';
+import 'hasher.dart';
 
 void main() {
   runApp(const MyApp());
 }
 
-class MyApp extends StatelessWidget {
+class MyApp extends StatefulWidget {
   const MyApp({super.key});
+
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> {
+  ThemeMode _themeMode = .system;
+
+  void _toggleTheme() {
+    setState(() {
+      final isDark = switch (_themeMode) {
+        .dark => true,
+        .light => false,
+        .system =>
+          WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+              .dark,
+      };
+      _themeMode = isDark ? .light : .dark;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -22,19 +43,58 @@ class MyApp extends StatelessWidget {
       darkTheme: ThemeData(
         colorScheme: .fromSeed(seedColor: Colors.deepPurple, brightness: .dark),
       ),
-      themeMode: .system,
-      home: const HomePage(),
+      themeMode: _themeMode,
+      home: HomePage(onToggleTheme: _toggleTheme),
     );
   }
 }
 
-class HomePage extends StatelessWidget {
-  const HomePage({super.key});
+class HomePage extends StatefulWidget {
+  const HomePage({super.key, required this.onToggleTheme});
+
+  final VoidCallback onToggleTheme;
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  HashType _hashType = .sha256;
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Padding(
+    final isDark = Theme.of(context).brightness == .dark;
+
+    return Scaffold(
+      appBar: AppBar(
+        centerTitle: true,
+        actionsPadding: const EdgeInsets.symmetric(horizontal: 8),
+        title: DropdownButtonHideUnderline(
+          child: DropdownButton<HashType>(
+            value: _hashType,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            borderRadius: BorderRadius.circular(8),
+            items: [
+              for (final type in HashType.values)
+                DropdownMenuItem(value: type, child: Text(type.label)),
+            ],
+            onChanged: (value) {
+              if (value == null) return;
+              setState(() => _hashType = value);
+            },
+          ),
+        ),
+        actions: [
+          IconButton(
+            onPressed: widget.onToggleTheme,
+            tooltip: isDark ? 'Switch to light theme' : 'Switch to dark theme',
+            icon: Icon(
+              isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+            ),
+          ),
+        ],
+      ),
+      body: const Padding(
         padding: EdgeInsets.all(4.0),
         child: Row(
           crossAxisAlignment: .stretch,
