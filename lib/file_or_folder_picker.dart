@@ -1,14 +1,20 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'hash_pill.dart';
 import 'hasher.dart';
 
 enum _PickKind { file, folder }
+
+Future<String> _hashInIsolate(String path, HashType hashType) {
+  return Isolate.run(() => hashPath(path, hashType));
+}
 
 class FileOrFolderPicker extends StatefulWidget {
   const FileOrFolderPicker({
@@ -27,12 +33,16 @@ class FileOrFolderPicker extends StatefulWidget {
 }
 
 class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
+  static const _hashingIndicatorDelay = Duration(milliseconds: 150);
+  static const _largeFileThresholdBytes = 256 * 1024; // 256 KiB
+
   String? _selected;
   _PickKind? _selectedKind;
   String? _hash;
   String? _hashError;
   bool _isHashing = false;
   int _hashRequestId = 0;
+  Timer? _hashingIndicatorTimer;
   bool _isCopied = false;
   Timer? _copiedTimer;
   bool _isHovered = false;
@@ -41,6 +51,7 @@ class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
 
   @override
   void dispose() {
+    _hashingIndicatorTimer?.cancel();
     _copiedTimer?.cancel();
     super.dispose();
   }
@@ -54,24 +65,54 @@ class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
     }
   }
 
+  bool _shouldShowHashingImmediately(String path) {
+    try {
+      final type = FileSystemEntity.typeSync(path);
+      if (type == .directory) return true;
+      if (type == .file) {
+        return File(path).lengthSync() >= _largeFileThresholdBytes;
+      }
+    } catch (_) {}
+    return false;
+  }
+
   Future<void> _computeHash(
     String path, {
     bool notifyParentStart = true,
   }) async {
     final requestId = ++_hashRequestId;
+    final hashType = widget.hashType;
+    final isLargeOrDirectory = _shouldShowHashingImmediately(path);
+    final showImmediately = notifyParentStart && isLargeOrDirectory;
+
+    _hashingIndicatorTimer?.cancel();
     _copiedTimer?.cancel();
     setState(() {
-      _isHashing = true;
-      _hash = null;
+      _isHashing = showImmediately;
+      if (notifyParentStart) {
+        _hash = null;
+      }
       _hashError = null;
       _isCopied = false;
     });
     if (notifyParentStart) {
       widget.onHashChanged?.call(null);
     }
+    if (!showImmediately) {
+      _hashingIndicatorTimer = Timer(_hashingIndicatorDelay, () {
+        if (!mounted || requestId != _hashRequestId) return;
+        setState(() {
+          _isHashing = true;
+          _hash = null;
+        });
+      });
+    }
 
     try {
-      final digest = await hashPath(path, widget.hashType);
+      final digest = isLargeOrDirectory
+          ? await _hashInIsolate(path, hashType)
+          : await hashPath(path, hashType);
+      _hashingIndicatorTimer?.cancel();
       if (!mounted || requestId != _hashRequestId) return;
       setState(() {
         _hash = digest;
@@ -79,8 +120,10 @@ class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
       });
       widget.onHashChanged?.call(digest);
     } catch (error) {
+      _hashingIndicatorTimer?.cancel();
       if (!mounted || requestId != _hashRequestId) return;
       setState(() {
+        _hash = null;
         _hashError = 'Failed to compute hash: $error';
         _isHashing = false;
       });
@@ -267,12 +310,9 @@ class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
                       ),
                       const SizedBox(height: 8),
                       if (_isHashing)
-                        Text(
-                          'Hashing...',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                          textAlign: .center,
+                        HashPill(
+                          text: 'Hashing...',
+                          textColor: colorScheme.onSurfaceVariant,
                         )
                       else if (_hashError != null)
                         Text(
@@ -287,56 +327,24 @@ class _FileOrFolderPickerState extends State<FileOrFolderPicker> {
                       else if (_hash != null)
                         Tooltip(
                           message: _isCopied ? 'Copied!' : 'Copy hash',
-                          child: Material(
-                            color: colorScheme.surfaceContainerHighest,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(6),
-                              side: BorderSide(
-                                color: colorScheme.outlineVariant,
-                              ),
+                          child: HashPill(
+                            text: _hash!,
+                            onTap: _copyHash,
+                            trailing: Icon(
+                              _isCopied ? Icons.check : Icons.copy_outlined,
+                              size: 14,
+                              color: _isCopied
+                                  ? matchColor
+                                  : colorScheme.onSurfaceVariant,
                             ),
-                            clipBehavior: .antiAlias,
-                            child: InkWell(
-                              onTap: _copyHash,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                child: Row(
-                                  mainAxisSize: .min,
-                                  spacing: 6,
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        _hash!,
-                                        style: theme.textTheme.bodySmall
-                                            ?.copyWith(
-                                              fontFamily: 'monospace',
-                                              fontFamilyFallback: const [
-                                                'Consolas',
-                                                'Menlo',
-                                                'DejaVu Sans Mono',
-                                                'Courier New',
-                                              ],
-                                              color: colorScheme.onSurface,
-                                            ),
-                                        textAlign: .center,
-                                      ),
-                                    ),
-                                    Icon(
-                                      _isCopied
-                                          ? Icons.check
-                                          : Icons.copy_outlined,
-                                      size: 14,
-                                      color: _isCopied
-                                          ? matchColor
-                                          : colorScheme.onSurfaceVariant,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+                          ),
+                        )
+                      else
+                        Visibility.maintain(
+                          visible: false,
+                          child: HashPill(
+                            text: 'Hashing...',
+                            textColor: colorScheme.onSurfaceVariant,
                           ),
                         ),
                       const SizedBox(height: 8),
